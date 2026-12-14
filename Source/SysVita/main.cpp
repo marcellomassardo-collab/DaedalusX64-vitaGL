@@ -1,4 +1,5 @@
 #define _GNU_SOURCE
+#include <psp2/net/netctl.h>
 #include <stdlib.h>
 #include <stdio.h>
 
@@ -391,6 +392,20 @@ void start_net() {
 	}
 }
 
+// The automatic checks only go online when the Vita is already connected:
+// a request without a connection makes the system open the Wi-Fi settings.
+static bool net_connected() {
+	start_net();
+	sceNetCtlInit(); // (an error here just means it is already initialised)
+	int state = 0;
+	for (int i = 0; i < 50; i++) { // up to 5 s for a connection in progress
+		if (sceNetCtlInetGetState(&state) < 0 || state != SCE_NETCTL_STATE_CONNECTING)
+			break;
+		sceKernelDelayThread(100 * 1000);
+	}
+	return state == SCE_NETCTL_STATE_CONNECTED;
+}
+
 int download_file(char *url, char *file, char *msg, float int_total_bytes, bool use_temp_file) {
 	start_net();
 	
@@ -452,8 +467,7 @@ static void Initialize()
 	bool gSkipAutoUpdate = !gStandaloneMode || (strstr(stringify(GIT_VERSION), "dirty") != nullptr);
 	
 	// Initializing net
-	if ((gAutoUpdate && !gSkipAutoUpdate) || !gSkipCompatListUpdate)
-		start_net();
+	bool online = ((gAutoUpdate && !gSkipAutoUpdate) || !gSkipCompatListUpdate) && net_connected();
 	
 	// Initializing vitaGL
 	vglSetSemanticBindingMode(VGL_MODE_SHADER_PAIR);
@@ -490,7 +504,7 @@ static void Initialize()
 	FILE *f;
 	
 	// Checking for updates
-	if (gAutoUpdate && !gSkipAutoUpdate) {
+	if (online && gAutoUpdate && !gSkipAutoUpdate) {
 		SceUID thd = sceKernelCreateThread("Auto Updater", &updaterThread, 0x10000100, 0x100000, 0, 0, NULL);
 		sceKernelStartThread(thd, 0, NULL);
 		do {
@@ -515,7 +529,7 @@ static void Initialize()
 	}
 
 	// Downloading compatibility databases
-	if (!gSkipCompatListUpdate) {
+	if (online && !gSkipCompatListUpdate) {
 		SceUID thd = sceKernelCreateThread("Compat List Updater", &compatListThread, 0x10000100, 0x100000, 0, 0, NULL);
 		sceKernelStartThread(thd, 0, NULL);
 		do {
